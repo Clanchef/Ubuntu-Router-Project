@@ -1,0 +1,282 @@
+http:
+  doh:
+    routes:
+      - GET /dns-query
+      - POST /dns-query
+      - GET /dns-query/{ClientID}
+      - POST /dns-query/{ClientID}
+    insecure_enabled: false
+  pprof:
+    port: 6060
+    enabled: false
+  address: 192.168.178.254:3000
+  session_ttl: 30d
+users:
+  - name: martin
+    password: $2a$10$RGEbhsiWjsXsua52Hcgy1.UFfqwElY.yXm1Ez44aP8VGb3Y/6koqm
+auth_attempts: 5
+block_auth_min: 15
+http_proxy: ""
+language: en
+theme: auto
+dns:
+  edns_client_subnet:
+    custom_ip: ""
+    enabled: false
+    use_custom: false
+  pending_requests:
+    enabled: true
+  ipset_file: ""
+  upstream_dns_file: ""
+  upstream_mode: load_balance
+  bind_hosts:
+    - 192.168.178.254
+    - fd00:1337:cafe:1::254
+    - 127.0.0.1
+    - ::1
+  ratelimit_whitelist: []
+  dns64_prefixes: []
+  private_networks: []
+  trusted_proxies:
+    - 127.0.0.0/8
+    - ::1/128
+  allowed_clients: []
+  blocked_hosts:
+    - version.bind
+    - id.server
+    - hostname.bind
+  bogus_nxdomain: []
+  bootstrap_dns:
+    - 9.9.9.9
+    - 2620:fe::fe
+    - 86.54.11.100
+    - 2a13:1001::86:54:11:100
+    - 193.17.47.1
+    - 2001:148f:ffff::1
+  disallowed_clients: []
+  fallback_dns: []
+  ipset: []
+  local_ptr_upstreams:
+    - 192.168.178.1
+  upstream_dns:
+    - https://unfiltered.joindns4.eu/dns-query
+    - tls://unfiltered.joindns4.eu
+    - https://odvr.nic.cz/dns-query
+    - tls://odvr.nic.cz
+    - https://dns.quad9.net/dns-query
+    - tls://dns.quad9.net
+    - https://dns.digitale-gesellschaft.ch/dns-query
+    - tls://dns.digitale-gesellschaft.ch
+    - https://dns.adguard-dns.com/dns-query
+    - tls://dns.adguard-dns.com
+  cache_optimistic_answer_ttl: 30s
+  cache_optimistic_max_age: 12h
+  fastest_timeout: 1s
+  upstream_timeout: 3s
+  max_goroutines: 300
+  ratelimit_subnet_len_ipv4: 32
+  ratelimit_subnet_len_ipv6: 64
+  cache_ttl_max: 3600
+  cache_ttl_min: 60
+  cache_size: 134217728
+  ratelimit: 100
+  port: 53
+  aaaa_disabled: false
+  anonymize_client_ip: false
+  bootstrap_prefer_ipv6: true
+  cache_enabled: true
+  cache_optimistic: true
+  enable_dnssec: true
+  handle_ddr: true
+  hostsfile_enabled: true
+  refuse_any: true
+  serve_http3: false
+  serve_plain_dns: true
+  use_dns64: false
+  use_http3_upstreams: false
+  use_private_ptr_resolvers: false
+tls:
+  enabled: false
+  server_name: ""
+  force_https: false
+  port_https: 443
+  port_dns_over_tls: 853
+  port_dns_over_quic: 853
+  port_dnscrypt: 0
+  dnscrypt_config_file: ""
+  certificate_chain: ""
+  private_key: ""
+  certificate_path: ""
+  private_key_path: ""
+  strict_sni_check: false
+querylog:
+  dir_path: ""
+  ignored: []
+  interval: 1d
+  size_memory: 1000
+  enabled: true
+  file_enabled: true
+  ignored_enabled: false
+statistics:
+  dir_path: ""
+  ignored: []
+  interval: 1d
+  enabled: true
+  ignored_enabled: false
+filters:
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_71.txt
+    name: HaGeZi's DNS Rebind Protection
+    id: 1762056014
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_44.txt
+    name: HaGeZi's Threat Intelligence Feeds
+    id: 1768284801
+  - enabled: true
+    url: https://raw.githubusercontent.com/stonerl/doh-list/refs/heads/main/doh-list.txt
+    name: DoH DNS Block Filter
+    id: 1748622367
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_45.txt
+    name: HaGeZi's Allowlist Referral
+    id: 1768284771
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_55.txt
+    name: HaGeZi's Badware Hoster Blocklist
+    id: 1768629016
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_52.txt
+    name: HaGeZi's Encrypted DNS/VPN/TOR/Proxy Bypass
+    id: 1768629018
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_56.txt
+    name: HaGeZi's The World's Most Abused TLDs
+    id: 1768629019
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_62.txt
+    name: Ukrainian Security Filter
+    id: 1769317008
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_54.txt
+    name: HaGeZi's DynDNS Blocklist
+    id: 1789790812
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_51.txt
+    name: HaGeZi's Pro++ Blocklist
+    id: 1795754397
+whitelist_filters: []
+user_rules:
+  - '# --- Zeitungen & Hoster ---'
+  - '@@||filecrypt.cc^$important'
+  - '@@||byte.to^$important'
+  - '@@||ebook-hell.to^$important'
+  - '@@||nitroflare.com^$important'
+  - '@@||turbo.to^$important'
+  - '@@||turbobit.net^$important'
+  - '@@||trbt.cc^$important'
+  - '@@||uploady.download^$important'
+  - '@@||ddownload.com^$important'
+  - '@@||pt.potawe.com^$important'
+  - '@@||content-loader.com^$important'
+  - '@@||html-load.com^$important'
+  - '@@||filespayouts.com^$important'
+  - '@@||rapidgator.net^$important'
+  - '@@||fastfile.cc^$important'
+  - '# --- Dating & Streaming ---'
+  - '@@||bumble.com^$important'
+  - '@@||bumbcdn.com^$important'
+  - '@@||inappi.co^$important'
+  - '@@||p.freewings.boo^$important'
+  - '@@||onstream.so^$important'
+  - '@@||dl2.getmenow.click^$important'
+  - '@@||vanced.to^$important'
+  - '# --- DoH Bypass (nicht in filter_52) ---'
+  - '||dns.telekom.de^$important'
+  - '# --- Smart Home & System ---'
+  - '@@||viessmann.com^$important'
+  - '@@||octopus.energy^$important'
+  - '@@||bmwgroup.com^$important'
+  - '@@||go-e.com^$important'
+  - '@@||oeg-kraken.energy^$important'
+  - '@@||viessmann-climatesolutions.com^$important'
+  - '@@||viessmann-platform.io^$important'
+  - '@@||evcc.io^$important'
+  - '@@||tuyacn.com^$important'
+  - '@@||googleapis.com^$important'
+dhcp:
+  dhcpv4:
+    gateway_ip: ""
+    range_start: ""
+    range_end: ""
+    subnet_mask: ""
+    options: []
+    icmp_timeout_msec: 1000
+    lease_duration: 86400
+  dhcpv6:
+    range_start: ""
+    lease_duration: 86400
+    ra_slaac_only: false
+    ra_allow_slaac: false
+  interface_name: ""
+  local_domain_name: lan
+  enabled: false
+filtering:
+  blocking_ipv4: ""
+  blocking_ipv6: ""
+  blocked_services:
+    schedule:
+      time_zone: UTC
+    ids: []
+  protection_disabled_until: null
+  safe_search:
+    enabled: false
+    bing: true
+    duckduckgo: true
+    ecosia: true
+    google: true
+    pixabay: true
+    yandex: true
+    youtube: true
+  blocking_mode: default
+  parental_block_host: family-block.dns.adguard.com
+  safebrowsing_block_host: standard-block.dns.adguard.com
+  rewrites:
+    - domain: vaultwarden.home
+      answer: 192.168.178.254
+      enabled: true
+  safe_fs_patterns:
+    - /opt/adguardhome/work/data/userfilters/*
+  max_http_size: 256MB
+  safebrowsing_cache_size: 1048576
+  safesearch_cache_size: 1048576
+  parental_cache_size: 1048576
+  cache_time: 30
+  filters_update_interval: 2
+  blocked_response_ttl: 10
+  filtering_enabled: true
+  rewrites_enabled: true
+  parental_enabled: false
+  safebrowsing_enabled: false
+  protection_enabled: true
+clients:
+  runtime_sources:
+    arp: true
+    dhcp: true
+    hosts: true
+    rdns: false
+    whois: true
+  persistent: []
+log:
+  file: ""
+  max_age: 3
+  max_backups: 0
+  max_size: 100
+  compress: false
+  enabled: true
+  local_time: false
+  verbose: false
+os:
+  group: ""
+  user: ""
+  rlimit_nofile: 0
+schema_version: 35

@@ -1,0 +1,30 @@
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    enp88s0:
+      dhcp4: true
+      dhcp6: true
+      dhcp4-overrides:
+        use-dns: false
+      dhcp6-overrides:
+        use-dns: false
+      nameservers:
+        addresses:
+          - 192.168.178.254
+          - fd00:1337:cafe:1::254
+#          - 127.0.0.53
+#          - ::1
+    enp1s0:
+      addresses:
+        - 192.168.178.254/24
+        - fd00:1337:cafe:1::254/64
+      dhcp4: false
+      dhcp6: false
+      ipv6-privacy: no
+      nameservers:
+        addresses:
+          - 192.168.178.254   # Prio 1 (v4): AdGuard
+          - fd00:1337:cafe:1::254 # Prio 1 (v6): AdGuard
+#          - 127.0.0.53        # Fallback (v4): systemd-resolved
+#          - ::1               # Fallback (v6): systemd-resolved ueber Loopback

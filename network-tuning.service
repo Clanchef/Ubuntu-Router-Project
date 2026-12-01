@@ -1,0 +1,12 @@
+[Unit]
+Description=Network Tuning
+After=multi-user.target network-online.target tlp.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/network-tuning.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
