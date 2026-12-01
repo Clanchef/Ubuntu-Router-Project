@@ -1,0 +1,342 @@
+# Ubuntu Server 26.04.1 LTS Router – Beelink EQi 304 (4.7 W Setup)
+
+Complete installation and configuration guide for an energy-efficient, hardened Linux router based on **Ubuntu Server 26.04.1 LTS** (Beelink EQi 304) with **Deutsche Glasfaser (DS-Lite/CGNAT + IPv6 Prefix Delegation)**, **10GbE LAN**, **CAKE SQM**, **AdGuard Home**, **WireGuard VPN**, and **Btrfs snapshot/backup automation** at **4.7 W idle power draw** at the wall.
+
+## Table of Contents
+
+* [Overview & Architecture](#overview--architecture)
+* [1. Base Installation & Packages](#1-base-installation--packages)
+* [2. Kernel Network Stack & Hardening (`sysctl`)](#2-kernel-network-stack--hardening-sysctl)
+* [3. Networking: Netplan, IPv6 RA & `systemd-resolved`](#3-networking-netplan-ipv6-ra--systemd-resolved)
+* [4. IPv4 DHCP Server (`isc-dhcp-server`)](#4-ipv4-dhcp-server-isc-dhcp-server)
+* [5. AdGuard Home (Docker, `network_mode: host`)](#5-adguard-home-docker-network_mode-host)
+* [6. WireGuard VPN (`wg0`)](#6-wireguard-vpn-wg0)
+* [7. Firewall (`rules.v4` & `rules.v6`)](#7-firewall-rulesv4--rulesv6)
+* [8. Power-Saving Setup (TLP & PCIe ASPM L1)](#8-power-saving-setup-tlp--pcie-aspm-l1)
+* [9. Network Tuning, EEE & CAKE SQM](#9-network-tuning-eee--cake-sqm)
+* [10. Maintenance, Snapshot & Telemetry Scripts](#10-maintenance-snapshot--telemetry-scripts)
+* [11. Cutover to Production & Final Verification](#11-cutover-to-production--final-verification)
+
+## Overview & Architecture
+
+* **Hardware & OS:** Beelink EQi 304, Ubuntu Server 26.04.1 LTS, Btrfs data pool at `/mnt/data` (subvolumes `storage` and `docker`), plus optional external backup drive at `/mnt/data-extern`
+* **WAN Interface:** `enp88s0` (Intel I226-V 2.5GbE) – DHCPv4/DHCPv6 + Prefix Delegation (`::/64`) for Deutsche Glasfaser (DS-Lite/CGNAT)
+* **LAN Interface:** `enp1s0` (Realtek RTL8127 10GbE, PCI `0000:01:00.0`) – static `192.168.178.254/24` and ULA `fd00:1337:cafe:1::254/64`, native IPv6 RA via `systemd-networkd`
+* **VPN Interface:** `wg0` (WireGuard UDP 51820) – `10.0.0.254/24` and `fd00:1337:cafe:2::254/64`
+* **DNS:** AdGuard Home (Docker, `network_mode: host`, bound to LAN IPs + loopback) combined with `systemd-resolved` (`DNSStubListener=yes` on `127.0.0.53` as host resolver with fallback DNS)
+* **Power & Networking:** TLP 1.11 (`SAV`), `udev` ASPM L1 rule for RTL8127, `network-tuning.sh` (EEE, CAKE SQM, `fq`), and hardened `iptables`/`ip6tables` rules
+
+> **Preparation:** After the base Ubuntu installation, place all backed-up configuration files from this repository into `~/beelink-config/`.
+
+## 1. Base Installation & Packages
+
+1. Install **Ubuntu Server 26.04.1 LTS** on the Beelink EQi. For the initial setup, connect only the WAN port (`enp88s0`) to your existing network and log in via SSH.
+
+2. Update the system, remove `ufw`, and install all required base packages:
+
+   ```bash
+   sudo apt-get update && sudo apt-get upgrade -y
+   sudo apt-get purge -y ufw
+   sudo apt-get install -y \
+     ca-certificates curl gnupg ethtool iproute2 pciutils \
+     iptables-persistent netfilter-persistent nftables conntrack \
+     isc-dhcp-server wireguard btrfs-progs rsync python3 fwupd
+   ```
+
+   *(When prompted by `iptables-persistent` to save current rules, select **No** twice—the finalized rulesets will be installed in Step 7.)*
+
+3. **Install TLP 1.11 from the official PPA** *(do not install `powertop.service`—TLP and the `udev` rule handle power management without conflicts)*:
+
+   ```bash
+   sudo add-apt-repository -y ppa:linrunner/tlp
+   sudo apt-get update
+   sudo apt-get install -y tlp tlp-pd tlp-rdw
+   ```
+
+4. **Install Docker Engine:**
+
+   ```bash
+   sudo install -m 0755 -d /etc/apt/keyrings
+   sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+   sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+   sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
+   Types: deb
+   URIs: https://download.docker.com/linux/ubuntu
+   Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+   Components: stable
+   Architectures: $(dpkg --print-architecture)
+   Signed-By: /etc/apt/keyrings/docker.asc
+   EOF
+
+   sudo apt-get update
+   sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+   ```
+
+   *Verification:* `docker --version` and `tlp-stat -s | head -n 5` return version/status information without errors.
+
+5. *(Optional)* **Webmin for read-only monitoring** (do not modify network settings via Webmin):
+
+   ```bash
+   curl -fsSL -o /tmp/webmin-setup-repo.sh https://raw.githubusercontent.com/webmin/webmin/master/webmin-setup-repo.sh
+   sudo sh /tmp/webmin-setup-repo.sh
+   sudo apt-get install -y webmin --install-recommends
+   ```
+
+## 2. Kernel Network Stack & Hardening (`sysctl`)
+
+Copy `99-router.conf` to `/etc/sysctl.d/99-router.conf` (routing, BBR, CAKE as default qdisc, strict conntrack, `accept_ra=2` on `enp88s0` only, `rp_filter`, `log_martians`):
+
+```bash
+sudo install -m 644 ~/beelink-config/99-router.conf /etc/sysctl.d/99-router.conf
+sudo sysctl --system
+```
+
+*Verification:* `sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.tcp_congestion_control net.core.default_qdisc` returns `1`, `1`, `bbr`, and `cake`.
+
+## 3. Networking: Netplan, IPv6 RA & `systemd-resolved`
+
+1. **Remove default Netplan installer files and apply your custom configuration:**
+
+   ```bash
+   sudo rm -f /etc/netplan/00-installer-config.yaml /etc/netplan/50-cloud-init.yaml
+   sudo install -m 600 ~/beelink-config/99-custom-config.yaml /etc/netplan/99-custom-config.yaml
+   ```
+
+   *(If `cloud-init` is active, disable its network management: `echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg`.)*
+
+2. **Install `systemd-networkd` overrides for DHCPv6-PD and IPv6 RA** *(completely replaces `radvd`)*:
+
+   ```bash
+   sudo mkdir -p /etc/systemd/network/10-netplan-enp88s0.network.d
+   sudo mkdir -p /etc/systemd/network/10-netplan-enp1s0.network.d
+
+   sudo install -m 644 ~/beelink-config/override_enp88s0.conf \
+     /etc/systemd/network/10-netplan-enp88s0.network.d/override.conf
+   sudo install -m 644 ~/beelink-config/override_enp1s0.conf \
+     /etc/systemd/network/10-netplan-enp1s0.network.d/override.conf
+   ```
+
+   > **Note on `override_enp1s0.conf`:** The line `DNS=fd00:1337:cafe:1::254 fe80::7a55:36ff:fe0c:c5d3` contains the link-local address of the LAN NIC (`enp1s0`). If you replace the hardware, verify this `fe80::` address with `ip -6 addr show dev enp1s0 scope link` and update it if needed.
+
+3. **Apply Netplan:**
+
+   ```bash
+   sudo netplan apply
+   ```
+
+   *Verification:* `ip addr show enp1s0` shows `192.168.178.254/24` and `fd00:1337:cafe:1::254/64`; `networkctl status enp88s0` shows `routable`.
+
+4. **Configure `systemd-resolved` (keep it enabled!):**
+   Because `AdGuardHome.yaml` binds specifically to `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1` (and **not** to `127.0.0.53`), `systemd-resolved` stays enabled with `DNSStubListener=yes`. Host queries are routed through AdGuard Home during normal operation and automatically fall back to `FallbackDNS` if the container is down:
+
+   ```bash
+   sudo install -m 644 ~/beelink-config/resolved.conf /etc/systemd/resolved.conf
+   sudo systemctl enable --now systemd-resolved
+   sudo systemctl restart systemd-resolved
+   ```
+
+   *Verification:* `resolvectl status` shows `192.168.178.254` and `fd00:1337:cafe:1::254` as `Current DNS Server` along with the fallback list.
+
+## 4. IPv4 DHCP Server (`isc-dhcp-server`)
+
+1. Bind the DHCP server exclusively to the LAN interface `enp1s0`:
+
+   ```bash
+   sudo tee /etc/default/isc-dhcp-server <<'EOF'
+   INTERFACESv4="enp1s0"
+   INTERFACESv6=""
+   EOF
+   ```
+
+2. Configure the subnet in `/etc/dhcp/dhcpd.conf`:
+
+   ```bash
+   sudo tee /etc/dhcp/dhcpd.conf <<'EOF'
+   option domain-name "lan";
+   option domain-name-servers 192.168.178.254;
+   default-lease-time 86400;
+   max-lease-time 172800;
+   authoritative;
+
+   subnet 192.168.178.0 netmask 255.255.255.0 {
+     range 192.168.178.10 192.168.178.250;
+     option routers 192.168.178.254;
+     option domain-name-servers 192.168.178.254;
+     option domain-name "lan";
+   }
+   EOF
+   ```
+
+3. Enable and start the service:
+
+   ```bash
+   sudo dhcpd -t -cf /etc/dhcp/dhcpd.conf
+   sudo systemctl enable --now isc-dhcp-server
+   ```
+
+   *Verification:* `systemctl status isc-dhcp-server --no-pager` shows `active (running)`.
+
+## 5. AdGuard Home (Docker, `network_mode: host`)
+
+1. Create the directories and copy `AdGuardHome.yaml` into place:
+
+   ```bash
+   mkdir -p /mnt/data/docker/adguard/{work,conf}
+   install -m 644 ~/beelink-config/AdGuardHome.yaml /mnt/data/docker/adguard/conf/AdGuardHome.yaml
+   ```
+
+2. Create `docker-compose.yaml` and start the container:
+
+   ```bash
+   cat <<'EOF' > /mnt/data/docker/adguard/docker-compose.yaml
+   services:
+     adguardhome:
+       container_name: adguardhome
+       image: adguard/adguardhome:latest
+       restart: unless-stopped
+       network_mode: host
+       volumes:
+         - /mnt/data/docker/adguard/work:/opt/adguardhome/work
+         - /mnt/data/docker/adguard/conf:/opt/adguardhome/conf
+   EOF
+
+   cd /mnt/data/docker/adguard && sudo docker compose up -d
+   ```
+
+   *Verification:* `sudo ss -tulpn | grep ':53 '` shows `AdGuardHome` listening on `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1`, while `systemd-resolve` listens separately on `127.0.0.53`; `dig @192.168.178.254 quad9.net +short` resolves an IP and `http://192.168.178.254:3000` is reachable.
+
+## 6. WireGuard VPN (`wg0`)
+
+Since all firewall, forwarding, DNS DNAT, and NAT rules for `wg0` (`10.0.0.0/24` and `fd00:1337:cafe:2::/64`) are already cleanly defined in `rules.v4` and `rules.v6`, `wg0.conf` does **not** require `PostUp`/`PostDown` commands.
+
+1. Create `/etc/wireguard/wg0.conf` with your keys and set strict permissions:
+
+   ```bash
+   sudo tee /etc/wireguard/wg0.conf <<'EOF'
+   [Interface]
+   Address = 10.0.0.254/24, fd00:1337:cafe:2::254/64
+   PrivateKey = <SERVER_PRIVATE_KEY>
+   ListenPort = 51820
+
+   [Peer]
+   # Smartphone / Client 1
+   PublicKey = <CLIENT_PUBLIC_KEY>
+   PresharedKey = <PRESHARED_KEY>
+   AllowedIPs = 10.0.0.1/32, fd00:1337:cafe:2::1/128
+   EOF
+
+   sudo chmod 600 /etc/wireguard/wg0.conf
+   sudo systemctl enable --now wg-quick@wg0
+   ```
+
+2. **Client configuration (example):**
+
+   ```ini
+   [Interface]
+   PrivateKey = <CLIENT_PRIVATE_KEY>
+   Address = 10.0.0.1/24, fd00:1337:cafe:2::1/64
+   DNS = 192.168.178.254, fd00:1337:cafe:1::254
+
+   [Peer]
+   PublicKey = <SERVER_PUBLIC_KEY>
+   PresharedKey = <PRESHARED_KEY>
+   Endpoint = <YOUR_IPV6_DYNDNS>:51820
+   AllowedIPs = 0.0.0.0/0, ::/0
+   PersistentKeepalive = 25
+   ```
+
+   *Verification:* `sudo wg show` displays `interface: wg0` and `listening port: 51820`.
+
+## 7. Firewall (`rules.v4` & `rules.v6`)
+
+> **Important:** Start your remaining Docker stacks first (so the `br-nextcloud` network exists), or restart Docker once after loading the rules (`sudo systemctl restart docker`) so Docker cleanly re-injects its dynamic container rules into `rules.v4`.
+
+```bash
+sudo install -m 640 ~/beelink-config/rules.v4 /etc/iptables/rules.v4
+sudo install -m 640 ~/beelink-config/rules.v6 /etc/iptables/rules.v6
+sudo systemctl enable netfilter-persistent
+sudo netfilter-persistent reload
+```
+
+*Verification:* `sudo iptables -L FORWARD -n --line-numbers` shows `ctstate INVALID` (`DROP`) at position 3 and `ctstate RELATED,ESTABLISHED` (`ACCEPT`) at position 4; `sudo ip6tables -L INPUT -n` shows `policy DROP`.
+
+## 8. Power-Saving Setup (TLP & PCIe ASPM L1)
+
+1. **Install TLP configuration** (`SAV` profile, `PCIE_ASPM_ON_SAV=powersave`, runtime PM denylist `mei_me igc r8169`):
+
+   ```bash
+   sudo install -m 644 ~/beelink-config/tlp.conf /etc/tlp.conf
+   sudo systemctl enable --now tlp.service
+   sudo tlp start
+   ```
+
+2. **Install the `udev` rule for ASPM L1 on the Realtek RTL8127 (`0000:01:00.0`):**
+
+   ```bash
+   sudo install -m 644 ~/beelink-config/99-rtl8127-aspm.rules /etc/udev/rules.d/99-rtl8127-aspm.rules
+   sudo udevadm control --reload-rules
+   sudo udevadm trigger --subsystem-match=pci --sysname-match=0000:01:00.0
+   ```
+
+   *Verification:* `sudo lspci -vv -s 01:00.0 | grep LnkCtl:` shows `ASPM L1 Enabled`; `sudo dmesg -T | grep -i AER` shows no errors.
+
+## 9. Network Tuning, EEE & CAKE SQM
+
+1. **Install the tuning script and cycle-free `systemd` unit:**
+
+   ```bash
+   sudo install -m 755 ~/beelink-config/network-tuning.sh /usr/local/bin/network-tuning.sh
+   sudo bash -n /usr/local/bin/network-tuning.sh
+
+   sudo install -m 644 ~/beelink-config/network-tuning.service /etc/systemd/system/network-tuning.service
+   sudo systemctl daemon-reload
+   sudo systemd-analyze verify /etc/systemd/system/network-tuning.service
+   sudo systemctl enable --now network-tuning.service
+   ```
+
+   *Verification:*
+   * `systemctl status network-tuning.service --no-pager` shows `active (exited)` with no `ordering cycle`.
+   * `tc qdisc show dev enp88s0` and `tc qdisc show dev ifb0` both show `qdisc cake`.
+   * `sudo ethtool --show-eee enp88s0` shows `EEE status: enabled - active`.
+
+## 10. Maintenance, Snapshot & Telemetry Scripts
+
+1. **Install the scripts:**
+
+   ```bash
+   sudo install -m 755 ~/beelink-config/logon.sh /usr/local/bin/logon.sh
+   sudo install -m 755 ~/beelink-config/fw_stats.sh /usr/local/bin/fw_stats.sh
+   sudo install -m 755 ~/beelink-config/btrfs-snapshot-manager.sh /usr/local/bin/btrfs-snapshot-manager.sh
+   ```
+
+2. **Ensure the target directory for Home Assistant JSON files exists:**
+
+   ```bash
+   sudo mkdir -p /mnt/data/docker/homeassistant
+   sudo chown martin:martin /mnt/data/docker/homeassistant
+   ```
+
+3. **Run a functional test:**
+
+   ```bash
+   sudo /usr/local/bin/fw_stats.sh && cat /mnt/data/docker/homeassistant/fw_stats.json
+   ```
+
+   *Verification:* Valid JSON output with populated fields (`active_conns`, `cake_dl_lat_us`, `uptime_days`).
+
+## 11. Cutover to Production & Final Verification
+
+1. Power off your old router, the Beelink, and the fiber ONT. Rewire the connections (`enp88s0` to the ONT, `enp1s0` to your 10GbE switch), then boot the Beelink first, followed by the ONT.
+
+2. After a full reboot, run the complete reference check:
+
+   ```bash
+   systemctl is-active tlp.service network-tuning.service isc-dhcp-server wg-quick@wg0 netfilter-persistent
+   sudo lspci -vv 2>/dev/null | grep -E '^(01|56|57|58):|LnkCtl:'
+   sudo ethtool --show-eee enp88s0
+   sudo ethtool enp1s0 | grep -E 'Speed:|Link detected:'
+   sudo dmesg -T | grep -i AER | tail -n 5
+   ```
+
+   *Expected result:* All services `active`, all 4 PCIe devices showing `ASPM L1 Enabled`, `enp88s0` at `EEE enabled - active`, `enp1s0` at `10000Mb/s`, and no AER errors in the log.
