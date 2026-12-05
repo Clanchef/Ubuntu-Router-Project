@@ -1,6 +1,6 @@
 # Ubuntu Server 26.04.1 LTS Router – Beelink EQi 304 (4.7 W Setup)
 
-Complete installation and configuration guide for an energy-efficient, hardened Linux router based on **Ubuntu Server 26.04.1 LTS** (Beelink EQi 304) with **Deutsche Glasfaser (DS-Lite/CGNAT + IPv6 Prefix Delegation)**, **10GbE LAN**, **CAKE SQM**, **AdGuard Home**, **WireGuard VPN**, and **Btrfs snapshot/backup automation** at **4.7 W idle power draw** at the wall.
+Complete installation and configuration guide for an energy-efficient, hardened Linux router based on **Ubuntu Server 26.04.1 LTS** (Beelink EQi 304) with **Deutsche Glasfaser (DS-Lite/CGNAT + IPv6 Prefix Delegation)**, **10GbE LAN**, **CAKE SQM**, **Arcane container management**, **AdGuard Home**, **WireGuard VPN**, and **Btrfs snapshot/backup automation** at **4.7 W idle power draw** at the wall.
 
 ## Table of Contents
 
@@ -10,7 +10,7 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 * [3. Networking: Netplan, IPv6 RA & `systemd-resolved`](#3-networking-netplan-ipv6-ra--systemd-resolved)
 * [4. IPv4 DHCP (`AdGuard Home`)](#4-ipv4-dhcp-adguard-home)
 * [5. AdGuard Home (Docker, `network_mode: host`)](#5-adguard-home-docker-network_mode-host)
-* [6. WireGuard VPN (`wg0`)](#6-wireguard-vpn-wg0)
+* [6. WireGuard VPN via wgdashboard](#6-wireguard-vpn-via-wgdashboard)
 * [7. Firewall (`rules.v4` & `rules.v6`)](#7-firewall-rulesv4--rulesv6)
 * [8. Power-Saving Setup (TLP & PCIe ASPM L1)](#8-power-saving-setup-tlp--pcie-aspm-l1)
 * [9. Network Tuning, EEE & CAKE SQM](#9-network-tuning-eee--cake-sqm)
@@ -22,7 +22,7 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 * **Hardware & OS:** Beelink EQi 304, Ubuntu Server 26.04.1 LTS, Btrfs data pool at `/mnt/data` (subvolumes `storage` and `docker`), plus optional external backup drive at `/mnt/data-extern`
 * **WAN Interface:** `enp88s0` (Intel I226-V 2.5GbE) – DHCPv4/DHCPv6 + Prefix Delegation (`::/64`) for Deutsche Glasfaser (DS-Lite/CGNAT)
 * **LAN Interface:** `enp1s0` (Realtek RTL8127 10GbE, PCI `0000:01:00.0`) – static `192.168.178.254/24` and ULA `fd00:1337:cafe:1::254/64`, native IPv6 RA via `systemd-networkd`
-* **VPN Interface:** `wg0` (WireGuard UDP 51820) – `10.0.0.254/24` and `fd00:1337:cafe:2::254/64`
+* **VPN Interface:** `wg0` (WireGuard UDP 51820), managed through wgdashboard in Docker – `10.0.0.254/24` and `fd00:1337:cafe:2::254/64`
 * **DNS:** AdGuard Home (Docker, `network_mode: host`, bound to LAN IPs + loopback) combined with `systemd-resolved` (`DNSStubListener=yes` on `127.0.0.53` as host resolver with fallback DNS)
 * **Power & Networking:** TLP 1.11 (`SAV`), `udev` ASPM L1 rule for RTL8127, `network-tuning.sh` (EEE, CAKE SQM, `fq`), and hardened `iptables`/`ip6tables` rules
 
@@ -75,7 +75,28 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 
    *Verification:* `docker --version` and `tlp-stat -s | head -n 5` return version/status information without errors.
 
-5. *(Optional)* **Webmin for read-only monitoring** (do not modify network settings via Webmin):
+5. **Deploy Arcane for Docker container management** using the included `compose_arcane.yaml`:
+
+   For a new Arcane installation, generate a key with `openssl rand -hex 32`. If Arcane is already initialized, use its existing key instead; changing it can make stored encrypted data unreadable.
+
+   ```bash
+   sudo install -d -m 700 /etc/arcane
+   openssl rand -hex 32
+   sudoedit /etc/arcane/arcane.env
+   ```
+
+   Add `ARCANE_ENCRYPTION_KEY=<generated-value>` to `/etc/arcane/arcane.env`, replacing the placeholder with the generated key. Save the file, then run:
+
+   ```bash
+   sudo chmod 600 /etc/arcane/arcane.env
+   sudo mkdir -p /mnt/data/docker/arcane
+   sudo chown 1000:1000 /mnt/data/docker/arcane
+   sudo docker compose --env-file /etc/arcane/arcane.env -f ~/beelink-config/compose_arcane.yaml up -d
+   ```
+
+   Open `http://192.168.178.254:3552` from the LAN and complete the initial setup. Keep the encryption key unchanged and back it up securely; Arcane needs it to decrypt stored data. The Compose file uses host networking and mounts the Docker socket. This grants Arcane control over Docker, so restrict access to trusted LAN/VPN clients and do not expose its web interface to the internet.
+
+6. *(Optional)* **Webmin for read-only monitoring** (do not modify network settings via Webmin):
 
    ```bash
    curl -fsSL -o /tmp/webmin-setup-repo.sh https://raw.githubusercontent.com/webmin/webmin/master/webmin-setup-repo.sh
@@ -221,47 +242,20 @@ sudo install -m 644 ~/beelink-config/Caddyfile /mnt/data/docker/caddy/Caddyfile
 
 Vaultwarden is reachable through `https://vaultwarden.home:8443` only after `vaultwarden.home` resolves via AdGuard Home and the Caddy container can reach the `vaultwarden` service. Caddy uses a locally signed certificate (`tls internal`), so the issuer certificate must be trusted on client devices if they do not already trust Caddy's local CA.
 
-## 6. WireGuard VPN (`wg0`)
+## 6. WireGuard VPN via wgdashboard
 
-Since all firewall, forwarding, DNS DNAT, and NAT rules for `wg0` (`10.0.0.0/24` and `fd00:1337:cafe:2::/64`) are already cleanly defined in `rules.v4` and `rules.v6`, `wg0.conf` does **not** require `PostUp`/`PostDown` commands.
+WireGuard is managed through the wgdashboard Docker deployment. Create and manage the `wg0` interface and client peers in wgdashboard; do not configure the tunnel separately in `/etc/wireguard/wg0.conf` or start `wg-quick@wg0`.
 
-1. Create `/etc/wireguard/wg0.conf` with your keys and set strict permissions:
+Use these network settings for the server interface:
 
-   ```bash
-   sudo tee /etc/wireguard/wg0.conf <<'EOF'
-   [Interface]
-   Address = 10.0.0.254/24, fd00:1337:cafe:2::254/64
-   PrivateKey = <SERVER_PRIVATE_KEY>
-   ListenPort = 51820
+```text
+Address:     10.0.0.254/24, fd00:1337:cafe:2::254/64
+Listen port: 51820
+```
 
-   [Peer]
-   # Smartphone / Client 1
-   PublicKey = <CLIENT_PUBLIC_KEY>
-   PresharedKey = <PRESHARED_KEY>
-   AllowedIPs = 10.0.0.1/32, fd00:1337:cafe:2::1/128
-   EOF
+The firewall, forwarding, DNS DNAT, and NAT rules for `wg0` (`10.0.0.0/24` and `fd00:1337:cafe:2::/64`) are defined in `rules.v4` and `rules.v6`. Create client peers in wgdashboard and use its generated client configuration.
 
-   sudo chmod 600 /etc/wireguard/wg0.conf
-   sudo systemctl enable --now wg-quick@wg0
-   ```
-
-2. **Client configuration (example):**
-
-   ```ini
-   [Interface]
-   PrivateKey = <CLIENT_PRIVATE_KEY>
-   Address = 10.0.0.1/24, fd00:1337:cafe:2::1/64
-   DNS = 192.168.178.254, fd00:1337:cafe:1::254
-
-   [Peer]
-   PublicKey = <SERVER_PUBLIC_KEY>
-   PresharedKey = <PRESHARED_KEY>
-   Endpoint = <YOUR_IPV6_DYNDNS>:51820
-   AllowedIPs = 0.0.0.0/0, ::/0
-   PersistentKeepalive = 25
-   ```
-
-   *Verification:* `sudo wg show` displays `interface: wg0` and `listening port: 51820`.
+*Verification:* `sudo wg show` displays `interface: wg0` and `listening port: 51820`.
 
 ## 7. Firewall (`rules.v4` & `rules.v6`)
 
@@ -358,7 +352,7 @@ sudo netfilter-persistent reload
 2. After a full reboot, run the complete reference check:
 
    ```bash
-   systemctl is-active tlp.service network-tuning.service docker wg-quick@wg0 netfilter-persistent
+   systemctl is-active tlp.service network-tuning.service docker netfilter-persistent
    sudo lspci -vv 2>/dev/null | grep -E '^(01|56|57|58):|LnkCtl:'
    sudo ethtool --show-eee enp88s0
    sudo ethtool enp1s0 | grep -E 'Speed:|Link detected:'

@@ -1,0 +1,16 @@
+services:
+  arcane:
+    image: quay.io/getarcaneapp/manager:latest
+    container_name: arcane
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /mnt/data/docker/arcane:/app/data
+    environment:
+      - ARCANE_ENCRYPTION_KEY=${ARCANE_ENCRYPTION_KEY:?Set ARCANE_ENCRYPTION_KEY in env file}
+      - TZ=Europe/Berlin
+      - PUID=1000
+      - PGID=1000
+      - ARCANE_LOG_LEVEL=info
+    cgroup: host
+    restart: unless-stopped
