@@ -56,8 +56,7 @@ dns:
   disallowed_clients: []
   fallback_dns: []
   ipset: []
-  local_ptr_upstreams:
-    - 192.168.178.1
+  local_ptr_upstreams: []
   upstream_dns:
     - https://unfiltered.joindns4.eu/dns-query
     - tls://unfiltered.joindns4.eu
@@ -205,21 +204,22 @@ user_rules:
   - '@@||googleapis.com^$important'
 dhcp:
   dhcpv4:
-    gateway_ip: ""
-    range_start: ""
-    range_end: ""
-    subnet_mask: ""
-    options: []
+    gateway_ip: 192.168.178.254
+    range_start: 192.168.178.10
+    range_end: 192.168.178.200
+    subnet_mask: 255.255.255.0
+    options:
+      - 42 ip 192.168.178.254
     icmp_timeout_msec: 1000
-    lease_duration: 86400
+    lease_duration: 259200
   dhcpv6:
     range_start: ""
-    lease_duration: 86400
+    lease_duration: 259200
     ra_slaac_only: false
     ra_allow_slaac: false
-  interface_name: ""
-  local_domain_name: lan
-  enabled: false
+  interface_name: enp1s0
+  local_domain_name: home
+  enabled: true
 filtering:
   blocking_ipv4: ""
   blocking_ipv6: ""

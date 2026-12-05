@@ -242,8 +242,9 @@ if mountpoint -q "$EXT_BACKUP_DIR" && mountpoint -q "$SRC_BASE"; then
         rsync_safe -a --delete --stats "$SRC_BASE/storage/Transfer/" "$EXT_BACKUP_DIR/Transfer/"
         rsync_safe -a --delete --stats "$SRC_BASE/storage/XBMC/" "$EXT_BACKUP_DIR/XBMC/"
 
-        # Konsistentes Docker-Backup über kurzlebigen Btrfs-RO-Snapshot (falls Subvolume)
+# Konsistentes Docker-Backup über kurzlebigen Btrfs-RO-Snapshot (falls Subvolume)
         if command -v btrfs &>/dev/null && btrfs subvolume show "$SRC_BASE/docker" &>/dev/null; then
+            echo "-> Erstelle Btrfs-RO-Snapshot für docker/..."
             [ -d "$DOCKER_SNAP" ] && btrfs subvolume delete "$DOCKER_SNAP" >/dev/null 2>&1 || true
             btrfs subvolume snapshot -r "$SRC_BASE/docker" "$DOCKER_SNAP" >/dev/null
             rsync_safe -a --delete --stats "$DOCKER_SNAP/" "$EXT_BACKUP_DIR/docker/"

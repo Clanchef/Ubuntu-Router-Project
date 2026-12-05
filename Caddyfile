@@ -1,0 +1,13 @@
+{
+	# Verhindert, dass Caddy auf Port 80 nach HTTP-Redirects sucht
+	auto_https disable_redirects
+}
+
+vaultwarden.home:8443 {
+	tls internal
+	encode zstd gzip
+
+	reverse_proxy vaultwarden:80 {
+		header_up X-Real-IP {remote_host}
+	}
+}

@@ -8,13 +8,13 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 * [1. Base Installation & Packages](#1-base-installation--packages)
 * [2. Kernel Network Stack & Hardening (`sysctl`)](#2-kernel-network-stack--hardening-sysctl)
 * [3. Networking: Netplan, IPv6 RA & `systemd-resolved`](#3-networking-netplan-ipv6-ra--systemd-resolved)
-* [4. IPv4 DHCP Server (`isc-dhcp-server`)](#4-ipv4-dhcp-server-isc-dhcp-server)
+* [4. IPv4 DHCP (`AdGuard Home`)](#4-ipv4-dhcp-adguard-home)
 * [5. AdGuard Home (Docker, `network_mode: host`)](#5-adguard-home-docker-network_mode-host)
 * [6. WireGuard VPN (`wg0`)](#6-wireguard-vpn-wg0)
 * [7. Firewall (`rules.v4` & `rules.v6`)](#7-firewall-rulesv4--rulesv6)
 * [8. Power-Saving Setup (TLP & PCIe ASPM L1)](#8-power-saving-setup-tlp--pcie-aspm-l1)
 * [9. Network Tuning, EEE & CAKE SQM](#9-network-tuning-eee--cake-sqm)
-* [10. Maintenance, Snapshot & Telemetry Scripts](#10-maintenance-snapshot--telemetry-scripts)
+* [10. Maintenance, IPv6 Watchdog & Telemetry Scripts](#10-maintenance-ipv6-watchdog--telemetry-scripts)
 * [11. Cutover to Production & Final Verification](#11-cutover-to-production--final-verification)
 
 ## Overview & Architecture
@@ -40,7 +40,7 @@ Complete installation and configuration guide for an energy-efficient, hardened 
    sudo apt-get install -y \
      ca-certificates curl gnupg ethtool iproute2 pciutils \
      iptables-persistent netfilter-persistent nftables conntrack \
-     isc-dhcp-server wireguard btrfs-progs rsync python3 fwupd
+     wireguard btrfs-progs rsync python3 fwupd msmtp
    ```
 
    *(When prompted by `iptables-persistent` to save current rules, select **No** twice—the finalized rulesets will be installed in Step 7.)*
@@ -138,44 +138,37 @@ sudo sysctl --system
 
    *Verification:* `resolvectl status` shows `192.168.178.254` and `fd00:1337:cafe:1::254` as `Current DNS Server` along with the fallback list.
 
-## 4. IPv4 DHCP Server (`isc-dhcp-server`)
+## 4. IPv4 DHCP (`AdGuard Home`)
 
-1. Bind the DHCP server exclusively to the LAN interface `enp1s0`:
+The IPv4 DHCP server is now provided by AdGuard Home on `enp1s0`. The separate `isc-dhcp-server` service is not required and must not run at the same time.
 
-   ```bash
-   sudo tee /etc/default/isc-dhcp-server <<'EOF'
-   INTERFACESv4="enp1s0"
-   INTERFACESv6=""
-   EOF
-   ```
+The relevant settings in `AdGuardHome.yaml` are:
 
-2. Configure the subnet in `/etc/dhcp/dhcpd.conf`:
+```yaml
+dhcp:
+  dhcpv4:
+    gateway_ip: 192.168.178.254
+    range_start: 192.168.178.10
+    range_end: 192.168.178.200
+    subnet_mask: 255.255.255.0
+    options:
+      - 42 ip 192.168.178.254
+    lease_duration: 259200
+  interface_name: enp1s0
+  local_domain_name: home
+  enabled: true
+```
 
-   ```bash
-   sudo tee /etc/dhcp/dhcpd.conf <<'EOF'
-   option domain-name "lan";
-   option domain-name-servers 192.168.178.254;
-   default-lease-time 86400;
-   max-lease-time 172800;
-   authoritative;
+This assigns the router as gateway and DNS/NTP server, issues addresses from `192.168.178.10` to `192.168.178.200`, uses a 72-hour lease, and local domain suffix `home`.
 
-   subnet 192.168.178.0 netmask 255.255.255.0 {
-     range 192.168.178.10 192.168.178.250;
-     option routers 192.168.178.254;
-     option domain-name-servers 192.168.178.254;
-     option domain-name "lan";
-   }
-   EOF
-   ```
+Before enabling DHCP in AdGuard Home, stop and disable any legacy DHCP implementation:
 
-3. Enable and start the service:
+```bash
+sudo systemctl disable --now isc-dhcp-server 2>/dev/null || true
+sudo ss -lunp | grep ':67 '
+```
 
-   ```bash
-   sudo dhcpd -t -cf /etc/dhcp/dhcpd.conf
-   sudo systemctl enable --now isc-dhcp-server
-   ```
-
-   *Verification:* `systemctl status isc-dhcp-server --no-pager` shows `active (running)`.
+*Verification:* In the AdGuard Home web interface, open **Settings -> DHCP settings** and confirm that DHCP is enabled on `enp1s0`. Renew a client lease and confirm that it receives `192.168.178.254` as both gateway and DNS server.
 
 ## 5. AdGuard Home (Docker, `network_mode: host`)
 
@@ -205,6 +198,28 @@ sudo sysctl --system
    ```
 
    *Verification:* `sudo ss -tulpn | grep ':53 '` shows `AdGuardHome` listening on `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1`, while `systemd-resolve` listens separately on `127.0.0.53`; `dig @192.168.178.254 quad9.net +short` resolves an IP and `http://192.168.178.254:3000` is reachable.
+
+   `AdGuardHome.yaml` also enables DHCP on `enp1s0` and has a local DNS rewrite for `vaultwarden.home -> 192.168.178.254`.
+
+### Optional: Caddy reverse proxy for Vaultwarden
+
+The repository also contains `Caddyfile` for an internal Caddy service:
+
+```caddy
+vaultwarden.home:8443 {
+    tls internal
+    encode zstd gzip
+    reverse_proxy vaultwarden:80
+}
+```
+
+Copy it to the Caddy container configuration directory and place Caddy and Vaultwarden on the same Docker network:
+
+```bash
+sudo install -m 644 ~/beelink-config/Caddyfile /mnt/data/docker/caddy/Caddyfile
+```
+
+Vaultwarden is reachable through `https://vaultwarden.home:8443` only after `vaultwarden.home` resolves via AdGuard Home and the Caddy container can reach the `vaultwarden` service. Caddy uses a locally signed certificate (`tls internal`), so the issuer certificate must be trusted on client devices if they do not already trust Caddy's local CA.
 
 ## 6. WireGuard VPN (`wg0`)
 
@@ -259,7 +274,7 @@ sudo systemctl enable netfilter-persistent
 sudo netfilter-persistent reload
 ```
 
-*Verification:* `sudo iptables -L FORWARD -n --line-numbers` shows `ctstate INVALID` (`DROP`) at position 3 and `ctstate RELATED,ESTABLISHED` (`ACCEPT`) at position 4; `sudo ip6tables -L INPUT -n` shows `policy DROP`.
+*Verification:* `sudo iptables -L INPUT -n --line-numbers` shows `192.168.178.0/24` and DHCPv4 traffic accepted on `enp1s0`; `sudo iptables -L FORWARD -n --line-numbers` shows invalid connections dropped and established/related connections accepted. `sudo ip6tables -L INPUT -n` shows `policy DROP`, while LAN and WireGuard traffic are explicitly accepted by the rules.
 
 ## 8. Power-Saving Setup (TLP & PCIe ASPM L1)
 
@@ -295,12 +310,20 @@ sudo netfilter-persistent reload
    sudo systemctl enable --now network-tuning.service
    ```
 
+   The boot run resets firewall counters. To reapply interface and queue tuning later without resetting counters, use:
+
+   ```bash
+   sudo /usr/local/bin/network-tuning.sh --reapply
+   ```
+
+   The script also creates `/etc/udev/rules.d/99-docker-veth-fq.rules`, which applies `fq` to newly created Docker/veth/bridge interfaces.
+
    *Verification:*
    * `systemctl status network-tuning.service --no-pager` shows `active (exited)` with no `ordering cycle`.
    * `tc qdisc show dev enp88s0` and `tc qdisc show dev ifb0` both show `qdisc cake`.
    * `sudo ethtool --show-eee enp88s0` shows `EEE status: enabled - active`.
 
-## 10. Maintenance, Snapshot & Telemetry Scripts
+## 10. Maintenance, IPv6 Watchdog & Telemetry Scripts
 
 1. **Install the scripts:**
 
@@ -308,6 +331,24 @@ sudo netfilter-persistent reload
    sudo install -m 755 ~/beelink-config/logon.sh /usr/local/bin/logon.sh
    sudo install -m 755 ~/beelink-config/fw_stats.sh /usr/local/bin/fw_stats.sh
    sudo install -m 755 ~/beelink-config/btrfs-snapshot-manager.sh /usr/local/bin/btrfs-snapshot-manager.sh
+   sudo install -m 755 ~/beelink-config/ipv6-watchdog.sh /usr/local/bin/ipv6-watchdog.sh
+   ```
+
+   The IPv6 watchdog reads the first global dynamic address on `enp88s0`, stores it in `/var/lib/misc/current_ipv6.txt`, and sends an email via `msmtp` after an address change. Configure the recipient inside `ipv6-watchdog.sh`, then test it with:
+
+   ```bash
+   sudo /usr/local/bin/ipv6-watchdog.sh
+   cat /var/lib/misc/current_ipv6.txt
+   ```
+
+   Run it regularly, for example every hour via root's crontab:
+
+   ```bash
+   sudo crontab -e
+   ```
+
+   ```cron
+   15 * * * * /usr/local/bin/ipv6-watchdog.sh
    ```
 
 2. **Ensure the target directory for Home Assistant JSON files exists:**
@@ -332,7 +373,7 @@ sudo netfilter-persistent reload
 2. After a full reboot, run the complete reference check:
 
    ```bash
-   systemctl is-active tlp.service network-tuning.service isc-dhcp-server wg-quick@wg0 netfilter-persistent
+   systemctl is-active tlp.service network-tuning.service docker wg-quick@wg0 netfilter-persistent
    sudo lspci -vv 2>/dev/null | grep -E '^(01|56|57|58):|LnkCtl:'
    sudo ethtool --show-eee enp88s0
    sudo ethtool enp1s0 | grep -E 'Speed:|Link detected:'
