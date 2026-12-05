@@ -351,21 +351,6 @@ sudo netfilter-persistent reload
    15 * * * * /usr/local/bin/ipv6-watchdog.sh
    ```
 
-2. **Ensure the target directory for Home Assistant JSON files exists:**
-
-   ```bash
-   sudo mkdir -p /mnt/data/docker/homeassistant
-   sudo chown martin:martin /mnt/data/docker/homeassistant
-   ```
-
-3. **Run a functional test:**
-
-   ```bash
-   sudo /usr/local/bin/fw_stats.sh && cat /mnt/data/docker/homeassistant/fw_stats.json
-   ```
-
-   *Verification:* Valid JSON output with populated fields (`active_conns`, `cake_dl_lat_us`, `uptime_days`).
-
 ## 11. Cutover to Production & Final Verification
 
 1. Power off your old router, the Beelink, and the fiber ONT. Rewire the connections (`enp88s0` to the ONT, `enp1s0` to your 10GbE switch), then boot the Beelink first, followed by the ONT.
