@@ -4,6 +4,7 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 
 ## Table of Contents
 
+* [Changelog](#changelog)
 * [Overview & Architecture](#overview--architecture)
 * [1. Base Installation & Packages](#1-base-installation--packages)
 * [2. Kernel Network Stack & Hardening (`sysctl`)](#2-kernel-network-stack--hardening-sysctl)
@@ -16,6 +17,14 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 * [9. Network Tuning, EEE & CAKE SQM](#9-network-tuning-eee--cake-sqm)
 * [10. Maintenance, IPv6 Watchdog & Telemetry Scripts](#10-maintenance-ipv6-watchdog--telemetry-scripts)
 * [11. Cutover to Production & Final Verification](#11-cutover-to-production--final-verification)
+
+## Changelog
+
+### 2026-12-11
+
+* **Network sysctl:** WAN IPv6 RA handling is left to Netplan/`systemd-networkd` instead of a per-interface sysctl entry, and default IPv6 router solicitations are disabled.
+* **LAN router advertisements:** Simplified `override_enp1s0.conf` by removing the explicit uplink mapping and custom RA interval settings.
+* **Outbound email:** Added an `msmtprc` SMTP/TLS template and `aliases` mappings. Personal email details are anonymized and no password is included; configure valid sender, user, and credentials locally before using email notifications.
 
 ## Overview & Architecture
 
