@@ -22,7 +22,7 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 
 ### 2026-12-11
 
-* **Network sysctl:** WAN IPv6 RA handling is left to Netplan/`systemd-networkd` instead of a per-interface sysctl entry, and default IPv6 router solicitations are disabled.
+* **Kernel and IPv6 sysctl:** Added explicit IPv4/IPv6 secure-redirect and source-route protections. WAN IPv6 RA handling is now left to Netplan/`systemd-networkd` via `override_enp88s0.conf`; the sysctl file no longer sets `net.ipv6.conf.enp88s0.accept_ra`. IPv6 router solicitations are disabled on the `all` and `default` scopes.
 * **LAN router advertisements:** Simplified `override_enp1s0.conf` by removing the explicit uplink mapping and custom RA interval settings.
 * **Outbound email:** Added an `msmtprc` SMTP/TLS template and `aliases` mappings. Personal email details are anonymized and no password is included; configure valid sender, user, and credentials locally before using email notifications.
 
@@ -115,14 +115,16 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 
 ## 2. Kernel Network Stack & Hardening (`sysctl`)
 
-Copy `99-router.conf` to `/etc/sysctl.d/99-router.conf` (routing, BBR, CAKE as default qdisc, strict conntrack, `accept_ra=2` on `enp88s0` only, `rp_filter`, `log_martians`):
+Copy `99-router.conf` to `/etc/sysctl.d/99-router.conf`. The file configures IPv4/IPv6 forwarding, strict reverse-path filtering, redirect/source-route protection, Martian logging, TCP/queue tuning, BBR and CAKE, and strict conntrack behavior.
+
+For IPv6, the WAN interface (`enp88s0`) receives Router Advertisements through Netplan/`systemd-networkd`; there is intentionally no `accept_ra` override for that interface in `99-router.conf`, so the setting in `override_enp88s0.conf` remains authoritative. Router solicitations are disabled by `net.ipv6.conf.all.router_solicitations=0` and `net.ipv6.conf.default.router_solicitations=0`. The LAN interface keeps automatic configuration disabled in `sysctl` and receives its IPv6 Router Advertisement configuration from `override_enp1s0.conf`.
 
 ```bash
 sudo install -m 644 ~/beelink-config/99-router.conf /etc/sysctl.d/99-router.conf
 sudo sysctl --system
 ```
 
-*Verification:* `sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.tcp_congestion_control net.core.default_qdisc` returns `1`, `1`, `bbr`, and `cake`.
+*Verification:* `sudo sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.tcp_congestion_control net.core.default_qdisc net.ipv6.conf.all.accept_ra net.ipv6.conf.enp88s0.accept_ra net.ipv6.conf.all.router_solicitations net.netfilter.nf_conntrack_tcp_loose` should show IPv4/IPv6 forwarding enabled, `bbr`, `cake`, `accept_ra=0` at the global scope, `accept_ra=1` on `enp88s0` as managed by `systemd-networkd`, router solicitations disabled, and strict conntrack (`tcp_loose=0`) enabled.
 
 ## 3. Networking: Netplan, IPv6 RA & `systemd-resolved`
 
