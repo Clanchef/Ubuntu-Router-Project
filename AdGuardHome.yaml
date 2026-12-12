@@ -58,16 +58,10 @@ dns:
   ipset: []
   local_ptr_upstreams: []
   upstream_dns:
-    - https://unfiltered.joindns4.eu/dns-query
-    - tls://unfiltered.joindns4.eu
-    - https://odvr.nic.cz/dns-query
-    - tls://odvr.nic.cz
     - https://dns.quad9.net/dns-query
-    - tls://dns.quad9.net
-    - https://dns.digitale-gesellschaft.ch/dns-query
-    - tls://dns.digitale-gesellschaft.ch
-    - https://dns.adguard-dns.com/dns-query
-    - tls://dns.adguard-dns.com
+    - https://doh.ffmuc.net/dns-query
+    - tls://unfiltered.joindns4.eu
+    - https://doh.applied-privacy.net/query
   cache_optimistic_answer_ttl: 30s
   cache_optimistic_max_age: 12h
   fastest_timeout: 1s
@@ -251,7 +245,7 @@ filtering:
   safesearch_cache_size: 1048576
   parental_cache_size: 1048576
   cache_time: 30
-  filters_update_interval: 2
+  filters_update_interval: 12
   blocked_response_ttl: 10
   filtering_enabled: true
   rewrites_enabled: true
