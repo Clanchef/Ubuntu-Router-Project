@@ -20,6 +20,12 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 
 ## Changelog
 
+### 2026-12-15
+
+* **AdGuard Home:** Enabled Safe Browsing protection (`safebrowsing_enabled: true`).
+* **IPv4 firewall:** Allowed TCP and UDP DNS traffic from the default Docker bridge (`docker0`) to AdGuard Home.
+* **Firewall export:** Refreshed the saved `iptables` and `ip6tables` rulesets, including current runtime counters and timestamps.
+
 ### 2026-12-11
 
 * **Kernel and IPv6 sysctl:** Added explicit IPv4/IPv6 secure-redirect and source-route protections. WAN IPv6 RA handling is now left to Netplan/`systemd-networkd` via `override_enp88s0.conf`; the sysctl file no longer sets `net.ipv6.conf.enp88s0.accept_ra`. IPv6 router solicitations are disabled on the `all` and `default` scopes.
@@ -229,7 +235,7 @@ sudo ss -lunp | grep ':67 '
    cd /mnt/data/docker/adguard && sudo docker compose up -d
    ```
 
-   *Verification:* `sudo ss -tulpn | grep ':53 '` shows `AdGuardHome` listening on `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1`, while `systemd-resolve` listens separately on `127.0.0.53`; `dig @192.168.178.254 quad9.net +short` resolves an IP and `http://192.168.178.254:3000` is reachable.
+   *Verification:* `sudo ss -tulpn | grep ':53 '` shows `AdGuardHome` listening on `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1`, while `systemd-resolve` listens separately on `127.0.0.53`; `dig @192.168.178.254 quad9.net +short` resolves an IP and `http://192.168.178.254:3000` is reachable. In **Settings -> General settings**, confirm that **Safe Browsing** is enabled.
 
    `AdGuardHome.yaml` also enables DHCP on `enp1s0` and has a local DNS rewrite for `vaultwarden.home -> 192.168.178.254`.
 
@@ -271,6 +277,8 @@ The firewall, forwarding, DNS DNAT, and NAT rules for `wg0` (`10.0.0.0/24` and `
 ## 7. Firewall (`rules.v4` & `rules.v6`)
 
 > **Important:** Start your remaining Docker stacks first (so the `br-nextcloud` network exists), or restart Docker once after loading the rules (`sudo systemctl restart docker`) so Docker cleanly re-injects its dynamic container rules into `rules.v4`.
+
+The IPv4 rules accept DNS queries over TCP and UDP from both `br-nextcloud` and `docker0`, preventing container DNS resolution from being blocked before forwarding or DNAT is applied.
 
 ```bash
 sudo install -m 640 ~/beelink-config/rules.v4 /etc/iptables/rules.v4
