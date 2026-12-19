@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # /usr/local/bin/logon.sh
 # Wartung & Backup Skript für Beelink EQi
-# Version: 2.8.0 (Hardened APT, Btrfs-RO-Snapshot Backup, Fast OTAU, Pre-Reboot JSON)
+# Version: 2.8.1 (Hardened APT, Btrfs-RO-Snapshot Backup, Fast OTAU, Pre-Reboot JSON, Backup-Status)
 set -euo pipefail
 
 # --- 0. Root-Prüfung & Lock gegen überlappende Läufe ---
@@ -44,6 +44,7 @@ fi
 STATUS_FILE="/mnt/data/docker/homeassistant/maintenance_status.json"
 APT_OK=1
 BACKUP_OK=1
+BACKUP_STATUS="ok"
 
 rsync_safe() {
     local rc=0
@@ -53,6 +54,7 @@ rsync_safe() {
     fi
     echo "⚠️ rsync fehlgeschlagen (rc=$rc): $*" >&2
     BACKUP_OK=0
+    BACKUP_STATUS="failed"
     return 0
 }
 
@@ -63,6 +65,7 @@ write_status_json() {
   "last_run": "$(date -Iseconds)",
   "apt_ok": $APT_OK,
   "backup_ok": $BACKUP_OK,
+  "backup_status": "$BACKUP_STATUS",
   "reboot_pending": $([ "$REBOOT_PENDING" -eq 1 ] && echo true || echo false),
   "rebooting_now": $rebooting_now,
   "freed_mb": ${SAVED}
@@ -98,7 +101,7 @@ apt-get autoclean -y
 # --- 2. Cleanup: Journal & Cache ---
 echo "--- Cleanup: Journal & Cache ---"
 journalctl --vacuum-time=3d --vacuum-size=50M || true
-find /home/martin/.cache/ -type f -atime +7 -delete 2>/dev/null || true
+find /home/martin/.cache/ -type f -mtime +7 -delete 2>/dev/null || true
 
 # --- 2b. Papierkörbe direkt leeren (per find) ---
 echo "--- Cleanup: Papierkörbe leeren (Direktlöschung) ---"
@@ -148,7 +151,7 @@ fi
 # --- 5. Docker: Aufräumen ---
 if command -v docker &>/dev/null; then
     echo "--- Docker Cleanup ---"
-    docker system prune -f
+    docker image prune -f
 fi
 
 # --- 5b. Zigbee OTAU Firmware Downloads (Phoscon/deCONZ) ---
@@ -225,7 +228,8 @@ else
 fi
 
 chown -R martin:martin "$OTAU_DIR"
-chmod -R 755 "$OTAU_DIR"
+chmod 755 "$OTAU_DIR"
+find "$OTAU_DIR" -type f -exec chmod 644 {} +
 echo "-> OTAU-Verzeichnis enthält jetzt $(find "$OTAU_DIR" -maxdepth 1 -type f | wc -l) Firmware-Dateien."
 
 # --- 6. Datensicherung extern ---
@@ -234,33 +238,36 @@ echo "--- Datensicherung extern ---"
 EXT_BACKUP_DIR="/mnt/data-extern"
 SRC_BASE="/mnt/data"
 
-if mountpoint -q "$EXT_BACKUP_DIR" && mountpoint -q "$SRC_BASE"; then
-    if [ -n "$(ls -A "$SRC_BASE/storage/Public" 2>/dev/null)" ] && [ -n "$(ls -A "$SRC_BASE/docker" 2>/dev/null)" ]; then
-        echo "-> Externes Laufwerk und Quelle erkannt -> Starte Synchronisation..."
-
-        rsync_safe -a --delete --stats "$SRC_BASE/storage/Public/" "$EXT_BACKUP_DIR/Public/"
-        rsync_safe -a --delete --stats "$SRC_BASE/storage/Transfer/" "$EXT_BACKUP_DIR/Transfer/"
-        rsync_safe -a --delete --stats "$SRC_BASE/storage/XBMC/" "$EXT_BACKUP_DIR/XBMC/"
-
-# Konsistentes Docker-Backup über kurzlebigen Btrfs-RO-Snapshot (falls Subvolume)
-        if command -v btrfs &>/dev/null && btrfs subvolume show "$SRC_BASE/docker" &>/dev/null; then
-            echo "-> Erstelle Btrfs-RO-Snapshot für docker/..."
-            [ -d "$DOCKER_SNAP" ] && btrfs subvolume delete "$DOCKER_SNAP" >/dev/null 2>&1 || true
-            btrfs subvolume snapshot -r "$SRC_BASE/docker" "$DOCKER_SNAP" >/dev/null
-            rsync_safe -a --delete --stats "$DOCKER_SNAP/" "$EXT_BACKUP_DIR/docker/"
-            btrfs subvolume delete "$DOCKER_SNAP" >/dev/null
-        else
-            rsync_safe -a --delete --stats "$SRC_BASE/docker/" "$EXT_BACKUP_DIR/docker/"
-        fi
-
-        echo "-> Externes Backup abgeschlossen (Status: BACKUP_OK=$BACKUP_OK)."
-    else
-        echo "⚠️ Quellverzeichnisse unter $SRC_BASE wirken leer — überspringe rsync --delete zum Schutz des Backups."
-        BACKUP_OK=0
-    fi
-else
-    echo "-> Externes Laufwerk oder $SRC_BASE nicht gemountet — überspringe externes Backup."
+if ! mountpoint -q "$EXT_BACKUP_DIR"; then
+    echo "-> Externes Laufwerk ($EXT_BACKUP_DIR) nicht gemountet — überspringe externes Backup."
+    BACKUP_STATUS="skipped"
+elif ! mountpoint -q "$SRC_BASE"; then
+    echo "⚠️ Quelle $SRC_BASE ist nicht gemountet — breche externes Backup ab."
     BACKUP_OK=0
+    BACKUP_STATUS="failed"
+elif [ -n "$(ls -A "$SRC_BASE/storage/Public" 2>/dev/null)" ] && [ -n "$(ls -A "$SRC_BASE/docker" 2>/dev/null)" ]; then
+    echo "-> Externes Laufwerk und Quelle erkannt -> Starte Synchronisation..."
+
+    rsync_safe -a --delete --stats "$SRC_BASE/storage/Public/" "$EXT_BACKUP_DIR/Public/"
+    rsync_safe -a --delete --stats "$SRC_BASE/storage/Transfer/" "$EXT_BACKUP_DIR/Transfer/"
+    rsync_safe -a --delete --stats "$SRC_BASE/storage/XBMC/" "$EXT_BACKUP_DIR/XBMC/"
+
+    # Konsistentes Docker-Backup über kurzlebigen Btrfs-RO-Snapshot (falls Subvolume)
+    if command -v btrfs &>/dev/null && btrfs subvolume show "$SRC_BASE/docker" &>/dev/null; then
+        echo "-> Erstelle Btrfs-RO-Snapshot für docker/..."
+        [ -d "$DOCKER_SNAP" ] && btrfs subvolume delete "$DOCKER_SNAP" >/dev/null 2>&1 || true
+        btrfs subvolume snapshot -r "$SRC_BASE/docker" "$DOCKER_SNAP" >/dev/null
+        rsync_safe -a --delete --stats "$DOCKER_SNAP/" "$EXT_BACKUP_DIR/docker/"
+        btrfs subvolume delete "$DOCKER_SNAP" >/dev/null
+    else
+        rsync_safe -a --delete --stats "$SRC_BASE/docker/" "$EXT_BACKUP_DIR/docker/"
+    fi
+
+    echo "-> Externes Backup abgeschlossen (Status: $BACKUP_STATUS, BACKUP_OK=$BACKUP_OK)."
+else
+    echo "⚠️ Quellverzeichnisse unter $SRC_BASE wirken leer — überspringe rsync --delete zum Schutz des Backups."
+    BACKUP_OK=0
+    BACKUP_STATUS="failed"
 fi
 
 # --- 7. Statistik ---

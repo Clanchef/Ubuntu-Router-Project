@@ -1,6 +1,6 @@
 [Unit]
 Description=Network Tuning
-After=multi-user.target network-online.target tlp.service
+After=network-online.target tlp.service netfilter-persistent.service docker.service wg-quick@wg0.service
 Wants=network-online.target
 
 [Service]

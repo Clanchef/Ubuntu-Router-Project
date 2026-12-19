@@ -2,8 +2,8 @@
 # /usr/local/bin/network-tuning.sh
 #
 # Aufruf:
-#    network-tuning.sh           -> Normalbetrieb (Boot-Hook): setzt Firewall-Counter zurueck
-#    network-tuning.sh --reapply -> manuelles Re-Tuning: Counter bleiben unangetastet
+#    network-tuning.sh           -> Normalbetrieb (Boot-Hook): Hardware-Tuning + Firewall-Counter Reset
+#    network-tuning.sh --reapply -> manuelles Re-Tuning: kein ethtool/NIC-Reset, Counter bleiben unangetastet
 #
 set -euo pipefail
 
@@ -15,26 +15,29 @@ fi
 
 MODE="${1:-boot}"
 
-# --- 1. Physische Interfaces & Hardware-Treiber tunen (MUSS ZUERST PASSIEREN) ---
+# --- 1. Physische Interfaces & Hardware-Treiber tunen (NUR beim Boot-Lauf) ---
 # Grund: ethtool -G/-L/-K resettet das Interface und wirft alle tc qdiscs raus!
+if [ "$MODE" = "boot" ]; then
+    # Realtek 10GbE (LAN-Interface: enp1s0; max. Ring 256, kein -l/-c Support)
+    if [ -d "/sys/class/net/enp1s0" ]; then
+        echo "Optimiere Realtek 10GbE (enp1s0)..."
+        ethtool -G enp1s0 rx 256 tx 256 2>/dev/null || true
+        ethtool --set-eee enp1s0 eee on tx-lpi on 2>/dev/null || true
+        ethtool -K enp1s0 gro on gso on tx-tcp-segmentation on tx-tcp6-segmentation on rx-udp-gro-forwarding on hw-tc-offload off 2>/dev/null || true
+        [ -w /sys/bus/pci/devices/0000:01:00.0/link/l1_aspm ] && echo 1 > /sys/bus/pci/devices/0000:01:00.0/link/l1_aspm || true
+    fi
 
-# Realtek 10GbE (LAN-Interface: enp1s0; max. Ring 256, kein -l/-c Support)
-if [ -d "/sys/class/net/enp1s0" ]; then
-    echo "Optimiere Realtek 10GbE (enp1s0)..."
-    ethtool -G enp1s0 rx 256 tx 256 2>/dev/null || true
-    ethtool --set-eee enp1s0 eee on tx-lpi on 2>/dev/null || true
-    ethtool -K enp1s0 gro on gso on tx-tcp-segmentation on tx-tcp6-segmentation on rx-udp-gro-forwarding on hw-tc-offload off 2>/dev/null || true
-    [ -w /sys/bus/pci/devices/0000:01:00.0/link/l1_aspm ] && echo 1 > /sys/bus/pci/devices/0000:01:00.0/link/l1_aspm || true
-fi
-
-# Intel i226V (WAN-Interface: enp88s0)
-if [ -d "/sys/class/net/enp88s0" ]; then
-    echo "Optimiere Intel i226V (enp88s0)..."
-    ethtool -G enp88s0 rx 1024 tx 1024 2>/dev/null || true
-    ethtool --set-eee enp88s0 eee on 2>/dev/null || true
-    ethtool -C enp88s0 rx-usecs 30 tx-usecs 30 2>/dev/null || true
-    ethtool -L enp88s0 combined 4 2>/dev/null || true
-    ethtool -K enp88s0 gro on gso on tx-tcp-segmentation on tx-tcp6-segmentation on rx-udp-gro-forwarding on hw-tc-offload off 2>/dev/null || true
+    # Intel i226V (WAN-Interface: enp88s0)
+    if [ -d "/sys/class/net/enp88s0" ]; then
+        echo "Optimiere Intel i226V (enp88s0)..."
+        ethtool -G enp88s0 rx 1024 tx 1024 2>/dev/null || true
+        ethtool --set-eee enp88s0 eee on 2>/dev/null || true
+        ethtool -C enp88s0 rx-usecs 30 tx-usecs 30 2>/dev/null || true
+        ethtool -L enp88s0 combined 4 2>/dev/null || true
+        ethtool -K enp88s0 gro on gso on tx-tcp-segmentation on tx-tcp6-segmentation on rx-udp-gro-forwarding on hw-tc-offload off 2>/dev/null || true
+    fi
+else
+    echo "Reapply-Modus: Hardware-Treiber/ethtool uebersprungen (kein NIC-Reset)."
 fi
 
 # --- 2. Ingress-Interface (IFB) vorbereiten ---

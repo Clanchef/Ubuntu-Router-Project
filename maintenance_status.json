@@ -1,0 +1,9 @@
+{
+  "last_run": "2026-12-19T18:58:46+01:00",
+  "apt_ok": 1,
+  "backup_ok": 1,
+  "backup_status": "skipped",
+  "reboot_pending": false,
+  "rebooting_now": false,
+  "freed_mb": 0
+}

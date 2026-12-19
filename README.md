@@ -20,6 +20,14 @@ Complete installation and configuration guide for an energy-efficient, hardened 
 
 ## Changelog
 
+### 2026-12-19
+
+* **AdGuard Home:** Disabled Safe Browsing (`safebrowsing_enabled: false`).
+* **IPv4 firewall & export:** Added `PREROUTING` DNS DNAT rules for the default Docker bridge (`docker0`) to redirect external TCP and UDP port 53 queries to AdGuard Home (`192.168.178.254:53`). Refreshed the saved `rules.v4` and `rules.v6` exports with current runtime counters and timestamps.
+* **Network tuning (`network-tuning.sh` & `network-tuning.service`):** Restricted `ethtool`/NIC hardware tuning to boot runs so `--reapply` re-applies qdiscs/SQM without triggering a NIC reset or resetting firewall counters. Updated `network-tuning.service` to order `After=network-online.target tlp.service netfilter-persistent.service docker.service wg-quick@wg0.service` (removing `multi-user.target` from `After=`).
+* **Maintenance script (`logon.sh` v2.8.1):** Added a `backup_status` field (`ok`, `skipped`, `failed`) to `maintenance_status.json` so an unmounted external backup drive (`/mnt/data-extern`) is reported as `skipped` while missing or empty `/mnt/data` sources fail cleanly. Changed cache cleanup from `-atime +7` to `-mtime +7`, narrowed Docker cleanup from `docker system prune -f` to `docker image prune -f`, and set Zigbee OTAU firmware file permissions to `644` (keeping the directory at `755`).
+* **Telemetry snapshots:** Added sample JSON status outputs `fw_stats.json` (from `fw_stats.sh`) and `maintenance_status.json` (from `logon.sh`).
+
 ### 2026-12-15
 
 * **AdGuard Home:** Enabled Safe Browsing protection (`safebrowsing_enabled: true`).
@@ -235,7 +243,7 @@ sudo ss -lunp | grep ':67 '
    cd /mnt/data/docker/adguard && sudo docker compose up -d
    ```
 
-   *Verification:* `sudo ss -tulpn | grep ':53 '` shows `AdGuardHome` listening on `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1`, while `systemd-resolve` listens separately on `127.0.0.53`; `dig @192.168.178.254 quad9.net +short` resolves an IP and `http://192.168.178.254:3000` is reachable. In **Settings -> General settings**, confirm that **Safe Browsing** is enabled.
+   *Verification:* `sudo ss -tulpn | grep ':53 '` shows `AdGuardHome` listening on `192.168.178.254`, `fd00:1337:cafe:1::254`, `127.0.0.1`, and `::1`, while `systemd-resolve` listens separately on `127.0.0.53`; `dig @192.168.178.254 quad9.net +short` resolves an IP and `http://192.168.178.254:3000` is reachable. Safe Browsing is disabled in `AdGuardHome.yaml` (`safebrowsing_enabled: false`).
 
    `AdGuardHome.yaml` also enables DHCP on `enp1s0` and has a local DNS rewrite for `vaultwarden.home -> 192.168.178.254`.
 
@@ -278,7 +286,7 @@ The firewall, forwarding, DNS DNAT, and NAT rules for `wg0` (`10.0.0.0/24` and `
 
 > **Important:** Start your remaining Docker stacks first (so the `br-nextcloud` network exists), or restart Docker once after loading the rules (`sudo systemctl restart docker`) so Docker cleanly re-injects its dynamic container rules into `rules.v4`.
 
-The IPv4 rules accept DNS queries over TCP and UDP from both `br-nextcloud` and `docker0`, preventing container DNS resolution from being blocked before forwarding or DNAT is applied.
+The IPv4 rules accept DNS queries over TCP and UDP from both `br-nextcloud` and `docker0`, and DNAT-redirect external port 53 TCP/UDP traffic from `br-nextcloud`, `docker0`, and `wg0` to AdGuard Home (`192.168.178.254:53`).
 
 ```bash
 sudo install -m 640 ~/beelink-config/rules.v4 /etc/iptables/rules.v4
@@ -323,7 +331,7 @@ sudo netfilter-persistent reload
    sudo systemctl enable --now network-tuning.service
    ```
 
-   The boot run resets firewall counters. To reapply interface and queue tuning later without resetting counters, use:
+   `network-tuning.service` runs after `network-online.target`, `tlp.service`, `netfilter-persistent.service`, `docker.service`, and `wg-quick@wg0.service`. The boot run applies NIC/`ethtool` hardware tuning and resets firewall counters. To reapply queue/SQM tuning later without running `ethtool` (avoiding a NIC reset) and without resetting firewall counters, use:
 
    ```bash
    sudo /usr/local/bin/network-tuning.sh --reapply
@@ -346,6 +354,8 @@ sudo netfilter-persistent reload
    sudo install -m 755 ~/beelink-config/btrfs-snapshot-manager.sh /usr/local/bin/btrfs-snapshot-manager.sh
    sudo install -m 755 ~/beelink-config/ipv6-watchdog.sh /usr/local/bin/ipv6-watchdog.sh
    ```
+
+   `logon.sh` (v2.8.1) handles APT updates, journal/`-mtime +7` cache cleanup, `docker image prune -f`, Zigbee OTAU firmware updates (`755` directory, `644` files), and Btrfs-RO-snapshot external backups to `/mnt/data-extern`. It writes its run summary—including `backup_status` (`ok`, `skipped` when `/mnt/data-extern` is not mounted, or `failed`)—to `maintenance_status.json`, while `fw_stats.sh` exports firewall, conntrack, and CAKE metrics to `fw_stats.json` (sample outputs are included in this repository).
 
    The IPv6 watchdog reads the first global dynamic address on `enp88s0`, stores it in `/var/lib/misc/current_ipv6.txt`, and sends an email via `msmtp` after an address change. Configure the recipient inside `ipv6-watchdog.sh`, then test it with:
 
